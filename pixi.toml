@@ -5,7 +5,7 @@ platforms = ["osx-arm64", "linux-64"]
 
 [dependencies]
 biopython = "1.84.*"
-nextflow = "26.04.*"
+nextflow = "==26.10.7"
 python = "3.12.*"
 tqdm = ">=4.66,<5"
 

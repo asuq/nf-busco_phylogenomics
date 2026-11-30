@@ -380,6 +380,11 @@ def parse_busco_sequence_source(
     return parse_busco_sequence_archive(source, sample, first_only)
 
 
+def busco_sample_names(input_dir: Path) -> set[str]:
+    """Return the sample directories in a staged BUSCO cohort."""
+    return {entry.name for entry in input_dir.iterdir() if (entry / "busco_output").is_dir()}
+
+
 def collect_gene_seqs(
     input_dir: Path,
     output_dir: Path,
@@ -403,10 +408,10 @@ def collect_gene_seqs(
         logging.error(f"No BUSCO sequence sources found in {input_dir}")
         sys.exit(1)
 
-    sample_sources: dict[str, list[Path]] = defaultdict(list)
+    sample_sources: dict[str, list[Path]] = {name: [] for name in sorted(busco_sample_names(input_dir))}
     for source in sequence_sources:
         sample = busco_sample_name(input_dir, source)
-        sample_sources[sample].append(source)
+        sample_sources.setdefault(sample, []).append(source)
 
     logging.info(
         f"Found {len(sample_sources)} samples "
@@ -440,7 +445,7 @@ def collect_gene_seqs(
     org_set: set[str] = set()
     gene_records: dict[str, list[SeqRecord]] = defaultdict(list)
 
-    for org_name, local in results:
+    for org_name, local in sorted(results):
         if org_name in org_set:
             logging.error(f"Sample name is duplicated: {org_name}")
             sys.exit(1)
@@ -475,10 +480,10 @@ def collect_gene_seqs(
     return gene_dict, org_set
 
 
-def load_gene_dict(output_dir: Path) -> tuple[dict[str, set[str]], set[str]]:
+def load_gene_dict(input_dir: Path, output_dir: Path) -> tuple[dict[str, set[str]], set[str]]:
     """Parse previously collected gene FASTAs to rebuild gene_dict and org_set."""
     gene_dict: dict[str, set[str]] = defaultdict(set)
-    org_set: set[str] = set()
+    org_set = busco_sample_names(input_dir)
 
     raw_dir = output_dir / "seqs" / "raw"
     if not raw_dir.exists() or not any(raw_dir.iterdir()):
@@ -489,7 +494,9 @@ def load_gene_dict(output_dir: Path) -> tuple[dict[str, set[str]], set[str]]:
     for faa_file in raw_dir.glob("*.faa"):
         gene = faa_file.stem
         for rec in SeqIO.parse(faa_file, "fasta"):
-            org_set.add(rec.id)
+            if rec.id not in org_set:
+                logging.error(f"Sequence {rec.id} in {faa_file} has no BUSCO sample directory")
+                sys.exit(1)
             gene_dict[gene].add(rec.id)
 
     return gene_dict, org_set
@@ -506,7 +513,7 @@ def select_shared_genes(
     frac_dict: dict[Decimal, list[str]] = {}
     for frac in fractions:
         threshold = int((Decimal(total) * frac).to_integral_value(rounding=ROUND_CEILING))
-        frac_dict[frac] = [gene for gene, orgs in gene_dict.items() if len(orgs) >= threshold]
+        frac_dict[frac] = sorted(gene for gene, orgs in gene_dict.items() if len(orgs) >= threshold)
 
     logging.debug(f"frac_dict: {frac_dict}")
     return frac_dict
@@ -660,7 +667,7 @@ def main() -> None:
     elif args.command == "select":
         logging.info("Running subcommand: select")
         fracs = parse_fractions(args.fraction)
-        gene_dict, org_set = load_gene_dict(args.out_dir)
+        gene_dict, org_set = load_gene_dict(args.input_dir, args.out_dir)
         frac_dict = select_shared_genes(gene_dict, org_set, fracs)
         write_gene_lists(frac_dict, args.out_dir)
 

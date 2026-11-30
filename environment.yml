@@ -7,9 +7,9 @@ dependencies:
   - biopython
   - ca-certificates
   - openssl
-  - busco==5.8.3
-  - mafft
-  - trimal
-  - iqtree==2.4.0
-  - amas
+  - busco==6.1.0
+  - mafft==7.526
+  - trimal==1.5.1
+  - iqtree==3.1.4
+  - amas==1.0
   - tqdm

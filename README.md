@@ -13,7 +13,13 @@
 
 ## Usage
 
-First, prepare a samplesheet with your input data that looks as follows:
+Clone the release tag with its submodule before launching.
+
+```bash
+git clone --branch v0.2.0 --recurse-submodules https://github.com/asuq/nf-busco_phylogenomics.git
+```
+
+From the checkout, prepare a samplesheet with your input data that looks as follows:
 
 `sample.csv`:
 
@@ -23,6 +29,10 @@ species_1,species_1_genome.fasta
 ```
 
 Each row represents a fasta file.
+
+The release image contains BUSCO 6.1.0, IQ-TREE 3.1.4 (as `iqtree`),
+MAFFT 7.526, trimAl 1.5.1 and AMAS 1.0. The release test suite uses
+Nextflow 26.10.7.
 
 If your genomes come from nf-annotation, you can build a BUSCO phylogenomics
 samplesheet from its master table and `sample.csv`:
@@ -44,7 +54,7 @@ Now, you can run the pipeline using:
 <!-- TODO nf-core: update the following command to include all required parameters for a minimal example -->
 
 ```bash
-nextflow run ASUQ/busco_phylogenomics \
+nextflow run main.nf \
    -profile <docker/singularity/gwdg/oist/viper-cpu/...> \
    --sample sample.csv \
    --lineage <busco_lineage> \
@@ -55,7 +65,7 @@ For representative species generated from nf-annotation, pass the generated
 file instead:
 
 ```bash
-nextflow run ASUQ/busco_phylogenomics \
+nextflow run main.nf \
    -profile <docker/singularity/gwdg/oist/viper-cpu/...> \
    --sample species_representatives.csv \
    --lineage <busco_lineage> \
@@ -64,10 +74,30 @@ nextflow run ASUQ/busco_phylogenomics \
 
 `--fraction` accepts exact decimal values such as `0.999`. When the percentage is not an integer, output labels use `_` in place of the decimal point, for example `0.999 -> frac99_9pct_results`.
 
+Pass a lineage name to download the dataset once per workflow, or pass an
+absolute or explicitly relative directory path (such as
+`./lineages/mycoplasmatota_odb12`) to reuse an unpacked dataset containing
+`dataset.cfg`. Every genome-mode BUSCO task uses that same dataset offline.
+
 BUSCO runs with `--tar` by default to reduce inode pressure from high-file-count
 BUSCO subdirectories. The collector reads both tarred and untarred BUSCO
 sequence output. Use `--busco_tar false` to keep the legacy untarred BUSCO
-output layout.
+output layout. The collector uses the first FASTA record of each complete
+multicopy BUSCO marker. Fragmented and missing calls contribute no sequence.
+All staged BUSCO samples enter the occupancy denominator, including samples
+without an eligible sequence. The trimmed output includes each marker's
+trimAl column map.
+
+### OIST Deigo phylogenomics
+
+Use `-profile oist,oist_phylogenomics` to request 16 CPUs and four days per MAFFT marker
+on `compute`, with a separate Slurm limit of 40 outstanding tasks by default.
+Use `--executor_queue_size` to adjust the limit for shared account headroom.
+BUSCO runs as one Slurm task per genome. The profile uses Nextflow's native
+submission limiter at one task per three seconds to leave headroom after idle
+periods. Slurm submission retries start with a two-second backoff. Check site
+partition and QoS limits and measure submission attempts
+when qualifying a new scheduler or Nextflow version.
 
 ### MPCDF Viper CPU
 
@@ -77,7 +107,7 @@ on shared `/ptmp` storage:
 ```bash
 export NXF_APPTAINER_CACHEDIR="/ptmp/$USER/apptainer-cache"
 
-nextflow run ASUQ/busco_phylogenomics \
+nextflow run main.nf \
   -profile viper-cpu \
   -w "/ptmp/$USER/nf-busco_phylogenomics-work" \
   --sample sample.csv \

@@ -9,7 +9,7 @@ def helpMessage() {
   ===============================
   BUSCO Phylogenomics Pipeline
   Nextflow pipeline for BUSCO-based multigene phylogenomics
-  Version: 0.1.2
+  Version: ${params.version}
   Author : Akito Shima (ASUQ)
   Email: akito.shima@oist.jp
   ===============================
@@ -17,7 +17,7 @@ def helpMessage() {
 
   Required parameters:
     --sample      Path to sample.csv (header: sample,fasta)
-    --lineage     BUSCO lineage dataset (e.g. mycoplasmatota_odb12)
+    --lineage     BUSCO lineage name or path to an unpacked lineage directory
 
   Optional parameters:
     --help        Show this help message
@@ -89,7 +89,7 @@ process download_busco_dataset {
     val lineage
 
     output:
-    path "busco_downloads", emit: lineage_dir
+    path "busco_downloads", emit: downloads
 
     script:
     """
@@ -126,7 +126,7 @@ process busco {
     def busco_extra_opts = [busco_tar, busco_user_opts].findAll { it }.join(' ')
     """
     busco --in "${fasta}" \
-          --lineage_dataset "${params.lineage}" \
+          --lineage_dataset "./${lineage_dir}" \
           --out "${sample}/busco_output" \
           --mode genome \
           --cpu ${task.cpus} \
@@ -180,7 +180,7 @@ process align_genes {
     tag   "${gene}"
 
     publishDir "${params.outdir}/seqs/aligned", pattern: '*_aligned.faa', mode: 'copy'
-    publishDir "${params.outdir}/seqs/trimmed", pattern: '*_trimmed.faa', mode: 'copy'
+    publishDir "${params.outdir}/seqs/trimmed", pattern: '*_{trimmed.faa,columns.txt}', mode: 'copy'
 
     input:
     tuple val(gene), path(faa)
@@ -188,6 +188,7 @@ process align_genes {
     output:
     path "${gene}_aligned.faa", emit: aligned
     path "${gene}_trimmed.faa", emit: trimmed
+    path "${gene}_columns.txt", emit: columns
 
     script:
     def mafft_opts  = (params.mafft_opts  ?: '')
@@ -198,14 +199,15 @@ process align_genes {
 
     trimal ${trimal_opts} \
       -in  "${gene}_aligned.faa" \
-      -out "${gene}_trimmed.faa"
+      -out "${gene}_trimmed.faa" \
+      -colnumbering > "${gene}_columns.txt"
     """
 
     stub:
     """
     echo "Stub process for aligning and trimming gene: ${gene}"
     touch "${gene}_aligned.faa"
-    touch "${gene}_trimmed.faa"
+    touch "${gene}_trimmed.faa" "${gene}_columns.txt"
     """
 }
 
@@ -324,8 +326,19 @@ workflow {
                     .splitCsv(strip: true, header: true)
                     .map { row -> tuple(row.sample, file(row.fasta)) }
 
-  // Download BUSCO lineage dataset
-  busco_db = download_busco_dataset(params.lineage)
+  // Explicit paths freeze the local dataset. Names still use BUSCO's downloader.
+  lineage_arg = params.lineage as String
+  if (lineage_arg.contains('/')) {
+    staged_lineage = file(lineage_arg, checkIfExists: true)
+    if (!staged_lineage.resolve('dataset.cfg').isFile()) {
+      error "BUSCO lineage directory lacks dataset.cfg: ${lineage_arg}"
+    }
+    busco_db = channel.value(staged_lineage)
+  }
+  else {
+    busco_db = download_busco_dataset(lineage_arg).downloads
+      .map { dir -> dir.resolve("lineages/${lineage_arg}") }
+  }
 
   // Run BUSCO for each sample
   busco_results = busco(fasta_ch, busco_db, params.busco_opts)

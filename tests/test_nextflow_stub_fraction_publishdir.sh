@@ -10,21 +10,17 @@ NO_CONTAINER_CONFIG="$TMP_ROOT/no_container.config"
 TRACE_FILE="$TMP_ROOT/trace.txt"
 
 cleanup() {
-    rm -rf "$TMP_ROOT"
+	rm -rf "$TMP_ROOT"
 }
 trap cleanup EXIT
 
 fail() {
-    printf 'FAIL: %s\n' "$*" >&2
-    exit 1
+	printf 'FAIL: %s\n' "$*" >&2
+	exit 1
 }
 
 assert_path_exists() {
-    [ -e "$1" ] || fail "expected path to exist: $1"
-}
-
-assert_trace_has_process() {
-    grep -Fq "$1" "$TRACE_FILE" || fail "expected trace to include process: $1"
+	[ -e "$1" ] || fail "expected path to exist: $1"
 }
 
 cd "$REPO_ROOT"
@@ -66,21 +62,44 @@ process {
 }
 CONFIG
 
-nextflow run main.nf \
-    -c "$NO_CONTAINER_CONFIG" \
-    -stub-run \
-    -profile test,local \
-    -ansi-log false \
-    -work-dir "$WORK_DIR" \
-    -with-trace "$TRACE_FILE" \
-    --sample test/sample.csv \
-    --lineage bacteria_odb10 \
-    --outdir "$OUT_DIR"
+run_stub() {
+	local lineage=$1
+	local label=$2
+	local out_dir="$OUT_DIR/$label"
+	local trace_file="$TRACE_FILE-$label"
 
-assert_path_exists "$OUT_DIR/frac100pct_results/concat.faa"
-assert_path_exists "$OUT_DIR/frac100pct_results/partitions.nex"
-assert_path_exists "$OUT_DIR/frac100pct_results/frac100pct.iqtree"
-assert_trace_has_process "concat_alignments"
-assert_trace_has_process "run_iqtree"
+	nextflow run main.nf \
+		-c "$NO_CONTAINER_CONFIG" \
+		-stub-run \
+		-profile test,local \
+		-ansi-log false \
+		-work-dir "$WORK_DIR/$label" \
+		-with-trace "$trace_file" \
+		--sample "$TMP_ROOT/samples.csv" \
+		--lineage "$lineage" \
+		--outdir "$out_dir"
+
+	assert_path_exists "$out_dir/busco/species_1/busco_output"
+	assert_path_exists "$out_dir/busco/species_2/busco_output"
+	assert_path_exists "$out_dir/seqs/trimmed/geneA_columns.txt"
+	assert_path_exists "$out_dir/frac100pct_results/concat.faa"
+	assert_path_exists "$out_dir/frac100pct_results/partitions.nex"
+	assert_path_exists "$out_dir/frac100pct_results/frac100pct.iqtree"
+	grep -Fq concat_alignments "$trace_file"
+	grep -Fq run_iqtree "$trace_file"
+}
+
+printf 'sample,fasta\nspecies_1,%s\nspecies_2,%s\n' \
+	"$REPO_ROOT/test/species_1_genome.fasta" "$REPO_ROOT/test/species_1_genome.fasta" >"$TMP_ROOT/samples.csv"
+mkdir -p "$TMP_ROOT/frozen_lineage"
+touch "$TMP_ROOT/frozen_lineage/dataset.cfg"
+
+run_stub bacteria_odb10 downloaded
+grep -Fq download_busco_dataset "$TRACE_FILE-downloaded"
+
+run_stub "$TMP_ROOT/frozen_lineage" staged
+if grep -Fq download_busco_dataset "$TRACE_FILE-staged"; then
+	fail 'the staged lineage unexpectedly ran the downloader'
+fi
 
 printf 'Nextflow fraction publishDir stub test passed\n'

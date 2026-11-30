@@ -2,6 +2,7 @@
 
 import importlib.util
 import io
+from decimal import Decimal
 import tarfile
 import tempfile
 import unittest
@@ -140,6 +141,28 @@ class BuscoTarCollectionTests(unittest.TestCase):
             self.assertEqual(
                 {record.id: str(record.seq) for record in records},
                 {"sample_a": "MAAA", "sample_b": "MBBB"},
+            )
+
+    def test_occupancy_includes_sample_without_eligible_markers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            write_text(
+                busco_sequences_dir(input_dir, "sample_a")
+                / "single_copy_busco_sequences"
+                / "geneA.faa",
+                ">geneA_a\nMAAA\n",
+            )
+            busco_sequences_dir(input_dir, "sample_b").mkdir(parents=True)
+
+            busco_multigene_tree.collect_gene_seqs(input_dir, output_dir, 1)
+            genes, samples = busco_multigene_tree.load_gene_dict(input_dir, output_dir)
+
+            self.assertEqual(samples, {"sample_a", "sample_b"})
+            self.assertEqual(
+                busco_multigene_tree.select_shared_genes(genes, samples, [Decimal("0.9")]),
+                {Decimal("0.9"): []},
             )
 
     def test_multi_copy_archive_uses_first_record(self) -> None:
